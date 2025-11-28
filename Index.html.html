@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Drop - Match Colors!</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        
+        body {
+            overflow: hidden;
+            background: #0a0a1a;
+            font-family: 'Arial Black', sans-serif;
+            touch-action: none;
+        }
+        
+        #gameCanvas {
+            display: block;
+            background: radial-gradient(circle at center, #1a1a3a 0%, #0a0a1a 100%);
+            touch-action: none;
+        }
+        
+        #startScreen, #gameOverScreen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(10, 10, 26, 0.95);
+            color: white;
+            text-align: center;
+            z-index: 10;
+        }
+        
+        #gameOverScreen {
+            display: none;
+        }
+        
+        h1 {
+            font-size: 4em;
+            margin-bottom: 20px;
+            text-shadow: 0 0 20px #00ffff, 0 0 40px #00ffff;
+            animation: glow 2s ease-in-out infinite;
+        }
+        
+        @keyframes glow {
+            0%, 100% { text-shadow: 0 0 20px #00ffff, 0 0 40px #00ffff; }
+            50% { text-shadow: 0 0 30px #ff00ff, 0 0 60px #ff00ff; }
+        }
+        
+        .btn {
+            padding: 20px 50px;
+            font-size: 1.5em;
+            background: linear-gradient(45deg, #ff00ff, #00ffff);
+            border: none;
+            border-radius: 50px;
+            color: white;
+            font-weight: bold;
+            cursor: pointer;
+            margin: 10px;
+            box-shadow: 0 0 20px rgba(255, 0, 255, 0.5);
+            transition: transform 0.2s;
+        }
+        
+        .btn:active {
+            transform: scale(0.95);
+        }
+        
+        .subtitle {
+            font-size: 1.2em;
+            margin: 20px;
+            color: #00ffff;
+        }
+        
+        #finalScore {
+            font-size: 3em;
+            margin: 20px;
+            color: #ff00ff;
+        }
+        
+        #highScore {
+            font-size: 1.5em;
+            color: #ffff00;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas"></canvas>
+    
+    <div id="startScreen">
+        <h1>💎 NEON DROP 💎</h1>
+        <p class="subtitle">Tap to change colors<br>Match the falling orbs!</p>
+        <button class="btn" onclick="startGame()">START GAME</button>
+    </div>
+    
+    <div id="gameOverScreen">
+        <h1>GAME OVER</h1>
+        <div id="finalScore"></div>
+        <div id="highScore"></div>
+        <button class="btn" onclick="restartGame()">PLAY AGAIN</button>
+        <button class="btn" onclick="shareScore()" style="background: linear-gradient(45deg, #ff6b6b, #ffd93d);">SHARE SCORE</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Make canvas full screen
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+        
+        // Audio System - Programmatically generated sounds
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function playSound(type) {
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            
+            if (type === 'match') {
+                oscillator.frequency.value = 800;
+                oscillator.type = 'sine';
+                gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+                oscillator.start(audioCtx.currentTime);
+                oscillator.stop(audioCtx.currentTime + 0.2);
+            } else if (type === 'change') {
+                oscillator.frequency.value = 400;
+                oscillator.type = 'square';
+                gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+                oscillator.start(audioCtx.currentTime);
+                oscillator.stop(audioCtx.currentTime + 0.1);
+            } else if (type === 'gameover') {
+                oscillator.frequency.value = 200;
+                oscillator.type = 'sawtooth';
+                gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+                oscillator.start(audioCtx.currentTime);
+                oscillator.stop(audioCtx.currentTime + 0.5);
+            }
+        }
+        
+        // Game variables
+        const colors = [
+            { hex: '#ff0080', glow: 'rgba(255, 0, 128, 0.5)' },
+            { hex: '#00ffff', glow: 'rgba(0, 255, 255, 0.5)' },
+            { hex: '#ffff00', glow: 'rgba(255, 255, 0, 0.5)' },
+            { hex: '#00ff00', glow: 'rgba(0, 255, 0, 0.5)' }
+        ];
+        
+        let player = {
+            x: canvas.width / 2,
+            y: canvas.height - 120,
+            radius: 30,
+            colorIndex: 0
+        };
+        
+        let obstacles = [];
+        let particles = [];
+        let score = 0;
+        let highScore = localStorage.getItem('neonDropHighScore') || 0;
+        let gameActive = false;
+        let lastObstacleTime = 0;
+        let obstacleInterval = 1200;
+        let gameSpeed = 3;
+        
+        class Obstacle {
+            constructor() {
+                this.x = Math.random() * (canvas.width - 100) + 50;
+                this.y = -50;
+                this.radius = 25;
+                this.colorIndex = Math.floor(Math.random() * colors.length);
+                this.speed = gameSpeed;
+            }
+            
+            update() {
+                this.y += this.speed;
+            }
+            
+            draw() {
+                const color = colors[this.colorIndex];
+                
+                // Glow effect
+                ctx.shadowBlur = 30;
+                ctx.shadowColor = color.glow;
+                
+                // Draw orb
+                const gradient = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, this.radius);
+                gradient.addColorStop(0, '#ffffff');
+                gradient.addColorStop(0.3, color.hex);
+                gradient.addColorStop(1, color.glow);
+                
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+                
+                ctx.shadowBlur = 0;
+            }
+        }
+        
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 10;
+                this.vy = (Math.random() - 0.5) * 10;
+                this.life = 1;
+                this.color = color;
+                this.size = Math.random() * 5 + 3;
+            }
+            
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life -= 0.02;
+                this.vy += 0.2;
+            }
+            
+            draw() {
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1;
+            }
+        }
+        
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 20; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+        
+        function drawPlayer() {
+            const color = colors[player.colorIndex];
+            
+            // Outer glow
+            ctx.shadowBlur = 40;
+            ctx.shadowColor = color.glow;
+            
+            // Player orb
+            const gradient = ctx.createRadialGradient(player.x, player.y, 0, player.x, player.y, player.radius);
+            gradient.addColorStop(0, '#ffffff');
+            gradient.addColorStop(0.4, color.hex);
+            gradient.addColorStop(1, color.glow);
+            
+            ctx.fillStyle = gradient;
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Ring effect
+            ctx.strokeStyle = color.hex;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.radius + 10, 0, Math.PI * 2);
+            ctx.stroke();
+            
+            ctx.shadowBlur = 0;
+        }
+        
+        function drawScore() {
+            ctx.shadowBlur = 20;
+            ctx.shadowColor = '#00ffff';
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 40px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText(score, canvas.width / 2, 60);
+            
+            ctx.font = 'bold 20px Arial';
+            ctx.fillStyle = '#ffff00';
+            ctx.fillText('HIGH: ' + highScore, canvas.width / 2, 100);
+            ctx.shadowBlur = 0;
+        }
+        
+        function checkCollision(obstacle) {
+            const dx = obstacle.x - player.x;
+            const dy = obstacle.y - player.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            
+            return distance < player.radius + obstacle.radius;
+        }
+        
+        function gameLoop(timestamp) {
+            if (!gameActive) return;
+            
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Spawn obstacles
+            if (timestamp - lastObstacleTime > obstacleInterval) {
+                obstacles.push(new Obstacle());
+                lastObstacleTime = timestamp;
+                
+                // Increase difficulty
+                if (score > 0 && score % 10 === 0) {
+                    gameSpeed += 0.1;
+                    obstacleInterval = Math.max(800, obstacleInterval - 20);
+                }
+            }
+            
+            // Update and draw obstacles
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                const obs = obstacles[i];
+                obs.update();
+                obs.draw();
+                
+                // Check collision
+                if (checkCollision(obs)) {
+                    if (obs.colorIndex === player.colorIndex) {
+                        // Match!
+                        score++;
+                        playSound('match');
+                        createParticles(obs.x, obs.y, colors[obs.colorIndex].hex);
+                        obstacles.splice(i, 1);
+                    } else {
+                        // Game Over
+                        endGame();
+                        return;
+                    }
+                }
+                
+                // Remove off-screen obstacles
+                if (obs.y > canvas.height + 50) {
+                    obstacles.splice(i, 1);
+                }
+            }
+            
+            // Update and draw particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.update();
+                p.draw();
+                
+                if (p.life <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+            
+            drawPlayer();
+            drawScore();
+            
+            requestAnimationFrame(gameLoop);
+        }
+        
+        function startGame() {
+            document.getElementById('startScreen').style.display = 'none';
+            gameActive = true;
+            score = 0;
+            obstacles = [];
+            particles = [];
+            gameSpeed = 3;
+            obstacleInterval = 1200;
+            player.colorIndex = 0;
+            requestAnimationFrame(gameLoop);
+        }
+        
+        function endGame() {
+            gameActive = false;
+            playSound('gameover');
+            
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('neonDropHighScore', highScore);
+            }
+            
+            document.getElementById('finalScore').textContent = 'SCORE: ' + score;
+            document.getElementById('highScore').textContent = '🏆 HIGH SCORE: ' + highScore;
+            document.getElementById('gameOverScreen').style.display = 'flex';
+        }
+        
+        function restartGame() {
+            document.getElementById('gameOverScreen').style.display = 'none';
+            startGame();
+        }
+        
+        function shareScore() {
+            const text = `I scored ${score} points in Neon Drop! Can you beat my score? 💎🎮`;
+            if (navigator.share) {
+                navigator.share({
+                    title: 'Neon Drop',
+                    text: text,
+                    url: window.location.href
+                });
+            } else {
+                alert('Share this: ' + text);
+            }
+        }
+        
+        // Touch/Click controls
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            if (gameActive) {
+                player.colorIndex = (player.colorIndex + 1) % colors.length;
+                playSound('change');
+            }
+        });
+        
+        canvas.addEventListener('click', () => {
+            if (gameActive) {
+                player.colorIndex = (player.colorIndex + 1) % colors.length;
+                playSound('change');
+            }
+        });
+    </script>
+</body>
+</html>
